@@ -1,118 +1,126 @@
-// DOM rendering: big readable cards, lantern life totals, charge meters, stance tell.
-import { suitOf } from './cards.js';
-import { chargeOf, flareDamage, wardValue, FLARE_AT, SURGE_AT, LANTERN_MAX } from './engine.js';
-import { STANCES } from './ai.js';
+// DOM rendering: a bright daylight sorting room. Cream walls, a mint table,
+// navy ink, and big readable parcels — both racks face-up, scores huge.
+import { suitOf, costOf } from './cards.js';
+import { trayValue, canShip, TARGET, STAMP_MAX } from './engine.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
 export function cardHtml(card, opts = {}) {
   const suit = suitOf(card);
-  if (card.faceDown || opts.hidden) {
-    return `<div class="card back" style="--suit:${suit.color}" title="Hidden ward — suit tint shows">
-      <div class="back-shape">${suit.shape}</div><div class="back-label">${opts.hidden ? 'WARDEN' : 'WARD'}</div></div>`;
-  }
-  const cls = ['card', opts.playable ? 'playable' : '', opts.selected ? 'selected' : ''].join(' ');
-  const data = opts.index !== undefined ? `data-hand="${opts.index}" tabindex="0" role="button" aria-label="Play ${suit.name} ${card.rank}, cost ${card.cost}"` : '';
-  return `<div class="${cls}" style="--suit:${suit.color}" ${data}>
-    <div class="cost" title="Heat cost">${card.cost}</div>
+  const cost = costOf(card);
+  const cls = ['card', opts.playable ? 'playable' : '', opts.dim ? 'dim' : '', opts.tray ? 'in-tray' : ''].join(' ');
+  const data = opts.index !== undefined
+    ? `data-rack="${opts.index}" tabindex="0" role="button" aria-label="Sort ${suit.name} ${card.rank}, costs ${cost} stamp${cost > 1 ? 's' : ''}"`
+    : opts.trayIndex !== undefined
+      ? `data-tray="${opts.trayIndex}" tabindex="0" role="button" aria-label="Take back ${suit.name} ${card.rank}"`
+      : '';
+  const key = opts.index !== undefined ? `<span class="key">${opts.index + 1}</span>` : '';
+  return `<div class="${cls}" style="--suit:${suit.color};--soft:${suit.soft}" ${data}>
+    <div class="band"><span class="band-shape">${suit.shape}</span><span class="band-name">${suit.name}</span></div>
     <div class="rank">${card.rank}</div>
-    <div class="shape">${suit.shape}</div>
-    <div class="suit-name">${suit.name}</div>
-    <div class="verb">${esc(suit.verb)}</div>
+    <div class="big-shape">${suit.shape}</div>
+    <div class="stamp-badge" title="Costs ${cost} stamp${cost > 1 ? 's' : ''}"><b>${cost}</b><small>STAMP${cost > 1 ? 'S' : ''}</small></div>
+    ${key}
   </div>`;
 }
-function lanternHtml(side, foe) {
-  const pct = Math.round((side.lantern / LANTERN_MAX) * 100);
-  return `<div class="lantern ${foe ? 'foe' : 'you'} ${side.lantern <= 4 ? 'dim' : ''}">
-    <div class="lantern-icon">🏮</div>
-    <div><div class="lantern-num">${side.lantern}</div><div class="lantern-label">${side.name} LANTERN</div>
-    <div class="life-bar"><i style="width:${pct}%"></i></div></div></div>`;
+
+function stampsHtml(side) {
+  const pips = Array.from({ length: STAMP_MAX }, (_, i) =>
+    `<span class="stamp-pip ${i < side.stamps ? 'on' : ''}"></span>`).join('');
+  return `<span class="stamps" title="${side.stamps} stamps">${pips}<b>${side.stamps}</b></span>`;
 }
-function meterHtml(side, foe) {
-  const { charge, fuses, echoes } = chargeOf(side);
-  const pct = Math.min(100, Math.round((charge / SURGE_AT) * 100));
-  const tags = [fuses ? `FUSED +${fuses}` : '', echoes ? `ECHO ×${echoes}` : ''].filter(Boolean).join(' · ');
-  return `<div class="meter ${foe ? 'foe' : 'you'}">
-    <span class="meter-label">${side.name} CHARGE</span>
-    <span class="meter-num ${charge >= SURGE_AT ? 'surge' : charge >= FLARE_AT ? 'lit' : ''}">${charge}</span>
-    <span class="meter-bar"><i style="width:${pct}%"></i><b class="tick" style="left:50%"></b></span>
-    <span class="meter-tags">${tags || `flare at ${FLARE_AT} · surge at ${SURGE_AT}`}</span></div>`;
+
+function trayHtml(game, side, who) {
+  const value = trayValue(side.tray);
+  const cards = side.tray.map((c, i) => cardHtml(c, who === 'you' && game.phase === 'play' ? { tray: true, trayIndex: i } : { tray: true })).join('');
+  const slots = Array.from({ length: 3 - side.tray.length }, () => '<div class="tray-slot"></div>').join('');
+  const tags = [
+    value.sameRoute ? '<span class="tag route">SAME ROUTE +2</span>' : '',
+    value.zipRun ? '<span class="tag zip">ZIP RUN +3</span>' : '',
+  ].join('');
+  const worth = side.tray.length
+    ? `<div class="tray-worth">ships for <b>+${value.total}</b>${tags}</div>`
+    : '<div class="tray-worth empty">tray empty — sort 2+ parcels, then ship</div>';
+  return `<div class="tray-row ${who}">
+    <div class="tray-label">${who === 'you' ? 'YOUR TRAY' : 'RIVAL TRAY'}</div>
+    <div class="tray">${cards}${slots}</div>
+    ${worth}
+  </div>`;
 }
-function rigHtml(side, foe) {
-  const cards = side.rig.map((c) => cardHtml(c)).join('');
-  const ward = side.ward ? `<div class="ward-slot">${cardHtml(side.ward)}<span>BLOCKS ${wardValue(side)}</span></div>` : '';
-  const empty = !side.rig.length && !side.ward ? '<div class="rig-empty">rig empty — play cards to build charge</div>' : '';
-  return `<div class="rig ${foe ? 'foe' : 'you'}">${cards}${ward}${empty}</div>`;
+
+function scoreHtml(game) {
+  const pips = (n, cls) => `<span class="score-pips">${Array.from({ length: TARGET }, (_, i) =>
+    `<i class="${i < Math.min(n, TARGET) ? cls : ''}"></i>`).join('')}</span>`;
+  return `<div class="scoreboard">
+    <div class="score you"><span class="score-name">YOU</span><span class="score-num">${game.you.score}</span>${pips(game.you.score, 'on-you')}</div>
+    <div class="score-mid">first to <b>${TARGET}</b><span>deliveries</span></div>
+    <div class="score rival"><span class="score-num">${game.rival.score}</span><span class="score-name">RIVAL</span>${pips(game.rival.score, 'on-rival')}</div>
+  </div>`;
 }
-export function tableHtml(game, wardMode) {
-  const stance = STANCES[game.stance];
-  const dmg = flareDamage(game.you);
-  const foeHand = game.foe.hand.map((c) => cardHtml(c, { hidden: true })).join('');
-  const yourHand = game.you.hand.map((c, i) => cardHtml(c, { index: i, playable: c.cost <= game.you.heat && game.phase === 'play' })).join('');
-  const banner = game.phase === 'win'
-    ? `<div class="banner win"><h1>VICTORY</h1><p>${esc(game.log)}</p>
-       <p class="stats">Turns ${game.turn} · Flares ${game.stats.flares} · Best charge ${game.stats.bestCharge} · Fuses ${game.stats.fuses}</p>
-       <button data-action="restart">REMATCH</button></div>`
-    : game.phase === 'loss'
-    ? `<div class="banner loss"><h1>LANTERN OUT</h1><p>${esc(game.log)}</p>
-       <p class="stats">You 0 · Warden ${game.foe.lantern} · Turns ${game.turn}</p>
-       <button data-action="restart">REMATCH</button></div>` : '';
-  const float = game.lastDamage && game.phase !== 'play'
-    ? `<div class="float-dmg">-${game.lastDamage.amount}</div>` : '';
+
+export function tableHtml(game, busy) {
+  const shipValue = trayValue(game.you.tray).total;
+  const yourTurn = game.phase === 'play' && game.active === 'you' && !busy;
+  const rivalRack = game.rival.rack.map((c) => cardHtml(c)).join('');
+  const yourRack = game.you.rack.map((c, i) => cardHtml(c, {
+    index: i,
+    playable: yourTurn && costOf(c) <= game.you.stamps && game.you.tray.length < 3,
+    dim: yourTurn && (costOf(c) > game.you.stamps || game.you.tray.length >= 3),
+  })).join('');
+  const banner = game.phase === 'win' || game.phase === 'loss'
+    ? `<div class="banner ${game.phase}">
+         <h1>${game.phase === 'win' ? 'DELIVERED!' : 'OUT-SORTED'}</h1>
+         <p class="banner-score">YOU ${game.you.score} — ${game.rival.score} RIVAL</p>
+         <p>${esc(game.log)}</p>
+         <p class="banner-stats">${game.you.shipped} shipments · best tray +${game.you.bestShip} · ${game.turn} rounds</p>
+         <button data-action="restart" class="big">SORT AGAIN</button>
+       </div>` : '';
   return `<section class="table">
     <header class="topbar">
-      ${lanternHtml(game.foe, true)}
-      <div class="stance" style="--stance:${stance.color}"><span>WARDEN NEXT</span><strong>${stance.label}</strong><em>${stance.hint}</em></div>
-      <div class="turn">TURN ${game.turn}</div>
+      <div class="logo">POST<span>HASTE</span></div>
+      ${scoreHtml(game)}
+      <div class="deck-info">DECK <b>${game.deck.length}</b><span>round ${game.turn}</span></div>
     </header>
-    <div class="hand foe-hand">${foeHand}</div>
-    ${rigHtml(game.foe, true)}
-    <div class="meters">${meterHtml(game.foe, true)}${meterHtml(game.you, false)}</div>
-    ${rigHtml(game.you, false)}
+    <div class="rack-row rival">
+      <div class="rack-label">RIVAL CLERK ${stampsHtml(game.rival)}</div>
+      <div class="rack">${rivalRack}</div>
+      <div class="rack-note">open rack —<br>read every parcel</div>
+    </div>
+    <div class="sorting-table">
+      ${trayHtml(game, game.rival, 'rival')}
+      <div class="route-line"><span>●</span><span>▲</span><span>★</span><span>◆</span></div>
+      ${trayHtml(game, game.you, 'you')}
+    </div>
     <div class="controls">
-      <div class="heat">HEAT <strong>${game.you.heat}</strong><span>${'●'.repeat(game.you.heat)}${'○'.repeat(Math.max(0, 6 - game.you.heat))}</span></div>
-      <button data-action="flare" class="flare ${dmg ? 'lit' : ''}" ${dmg && game.phase === 'play' ? '' : 'disabled'}>🔥 FLARE${dmg ? ` ${dmg}` : ''}</button>
-      <button data-action="ward" class="${wardMode ? 'active' : ''}">🛡 WARD ${wardMode ? 'ON' : 'OFF'}</button>
-      <button data-action="end">END TURN ⏎</button>
+      <div class="your-stamps">YOUR STAMPS ${stampsHtml(game.you)}</div>
+      <button data-action="ship" class="ship ${canShip(game.you) && yourTurn ? 'lit' : ''}" ${canShip(game.you) && yourTurn ? '' : 'disabled'}>SHIP TRAY${shipValue ? ` +${shipValue}` : ''}</button>
+      <button data-action="end" class="end" ${yourTurn ? '' : 'disabled'}>END TURN</button>
       <div class="log">${esc(game.log)}</div>
     </div>
-    <div class="hand your-hand">${yourHand}</div>
-    <footer class="bottombar">${lanternHtml(game.you, false)}
-      <div class="help">Click card = play · WARD ON + click = hide · keys 1–7 play · F flare · E end turn</div></footer>
-    ${float}${banner}
+    <div class="rack-row you">
+      <div class="rack-label">YOUR RACK</div>
+      <div class="rack">${yourRack}</div>
+      <div class="rack-note">click / keys 1–4 sort<br>S ship · E end turn</div>
+    </div>
+    ${banner}
   </section>`;
 }
+
 export function titleHtml() {
   const fan = [
-    { suit: 'ember', rank: 9, cost: 3, faceDown: false },
-    { suit: 'tide', rank: 5, cost: 2, faceDown: false },
-    { suit: 'glass', rank: 7, cost: 3, faceDown: false },
+    { suit: 0, rank: 2 }, { suit: 0, rank: 3 }, { suit: 1, rank: 4 }, { suit: 2, rank: 6 },
   ].map((c) => cardHtml(c)).join('');
   return `<section class="title-screen">
+    <div class="title-stamp">FIRST CLASS · SORTING ROOM No. 12</div>
+    <h1>POST <span>HASTE</span></h1>
+    <p class="tagline">A card-sorting race to 12 deliveries.</p>
     <div class="title-fan">${fan}</div>
-    <h1>WICK <span>&amp;</span> WARD</h1>
-    <p class="tagline">Sulut atau lindungi. Build charge, read the Warden, flare the lantern out.</p>
     <div class="title-rules">
-      <div><strong>▲ ● ✦ ◆</strong><span>4 suits, each a verb</span></div>
-      <div><strong>FUSE + ECHO</strong><span>neighbours combine two ways</span></div>
-      <div><strong>FLARE 6 · SURGE 12</strong><span>first lantern to 0 loses</span></div>
+      <div><strong>SORT</strong><span>spend stamps, fill your tray (max 3). Both racks are face-up.</span></div>
+      <div><strong>SHIP 2+</strong><span>1 per parcel · <b>SAME ROUTE +2</b> · <b>ZIP RUN +3</b> — bonuses stack to +8.</span></div>
+      <div><strong>RACE TO 12</strong><span>ship now, or hold one turn for the perfect tray?</span></div>
     </div>
-    <button data-action="start" class="big">🏮 DUEL</button>
-    <button data-action="how" class="ghost">HOW TO PLAY</button>
-    <p class="seed">seeded run #20261218 · keyboard + mouse · offline</p>
-  </section>`;
-}
-export function howHtml() {
-  return `<section class="title-screen how">
-    <h1>HOW TO PLAY</h1>
-    <ol>
-      <li><strong>Heat</strong> pays card costs (top-left pip). You gain +2 each turn, bank up to 6.</li>
-      <li>Played cards build <strong>CHARGE</strong> on your rig. Same-suit neighbours <strong>FUSE</strong> (+1 seam); same-rank neighbours <strong>ECHO</strong> (+rank).</li>
-      <li>At charge <strong>6</strong> FLARE for 3 (Ember +1). At <strong>12</strong> SURGE for 6 — if the Warden lets you.</li>
-      <li>Hide one card as a <strong>WARD</strong>: blocks 3 (Thorn 4), but its suit tint shows.</li>
-      <li>The Warden telegraphs <strong>PRESS / GUARD / GAMBIT</strong> a turn early. Read it. Counter it.</li>
-      <li>Suits: ▲ Ember burns · ● Tide draws · ✦ Thorn guards · ◆ Glass cuts foe charge.</li>
-    </ol>
-    <button data-action="start" class="big">🏮 DUEL</button>
-    <button data-action="title" class="ghost">BACK</button>
+    <button data-action="start" class="big">START SORTING</button>
+    <p class="seed">mouse + keyboard · fully offline · seeded table #20261218</p>
   </section>`;
 }

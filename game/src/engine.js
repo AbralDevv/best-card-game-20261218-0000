@@ -1,122 +1,160 @@
-// Wick & Ward rules: build CHARGE on your rig, FLARE it into the foe's lantern,
-// or hide a card face-down as a WARD. First lantern to 0 loses.
-import { makeDeck, makeCard } from './cards.js';
+// POST HASTE rules — a bright postal sorting race.
+//
+// Both clerks keep an OPEN rack of 4 cards: everything is readable, so every
+// decision is about timing, not luck of the draw. On your turn you gain a
+// stamp (bank up to 5), spend stamps to move cards from your rack onto your
+// tray (max 3), and may SHIP the tray once it holds 2+ cards:
+//   1 delivery per card
+//   +2 SAME ROUTE  — two cards share a suit
+//   +3 ZIP RUN     — every rank in the tray is consecutive
+// Bonuses stack, so a perfect tray ships for 8. First to 12 deliveries wins.
+// If the deck runs out, leftover trays ship automatically and the higher
+// total wins; a tie goes to the rival clerk.
+import { buildDeck, costOf, cardLabel } from './cards.js';
 import { makeRng, shuffle } from './rng.js';
 
-export const LANTERN_MAX = 12;
-export const FLARE_AT = 6;
-export const SURGE_AT = 12;
+export const TARGET = 12;
+export const RACK_SIZE = 4;
+export const TRAY_MAX = 3;
+export const STAMP_MAX = 5;
 
-export function createSide(name) {
-  return { name, lantern: LANTERN_MAX, heat: 2, hand: [], rig: [], ward: null, discard: [] };
+function createSide(name) {
+  return { name, rack: [], tray: [], score: 0, stamps: 3, trayAge: 0, shipped: 0, bestShip: 0 };
 }
+
 export function createGame(seed) {
   const rng = makeRng(seed);
   const game = {
-    rng, deck: shuffle(makeDeck(), rng), turn: 1, phase: 'title',
-    you: createSide('YOU'), foe: createSide('WARDEN'),
-    stance: 'PRESS', log: 'Light your lantern.', stats: { flares: 0, fuses: 0, bestCharge: 0 },
-    lastDamage: null, winner: null,
+    seed, rng, deck: shuffle(buildDeck(), rng),
+    you: createSide('YOU'), rival: createSide('RIVAL'),
+    turn: 1, active: 'you', phase: 'title', winner: null,
+    log: 'Sort fast. First to 12 deliveries wins.',
+    lastShip: null,
   };
-  drawTo(game, game.you, 5); drawTo(game, game.foe, 5);
+  refill(game, game.you);
+  refill(game, game.rival);
   return game;
 }
-export function drawTo(game, side, n) {
-  while (side.hand.length < Math.min(n, 7)) {
-    if (!game.deck.length) { game.deck = shuffle([...side.discard], game.rng); side.discard = []; }
-    if (!game.deck.length) break;
-    side.hand.push(game.deck.pop());
-  }
+
+export function refill(game, side) {
+  while (side.rack.length < RACK_SIZE && game.deck.length) side.rack.push(game.deck.pop());
 }
-// Charge = rig ranks + FUSE bonus (same suit neighbours +1 each seam)
-// + ECHO bonus (same rank, different suit: +rank once per pair).
-export function chargeOf(side) {
-  const up = side.rig.filter((c) => !c.faceDown);
-  let charge = up.reduce((sum, c) => sum + c.rank, 0);
-  let fuses = 0, echoes = 0;
-  for (let i = 0; i + 1 < up.length; i++) {
-    if (up[i].suit === up[i + 1].suit) { charge += 1; fuses++; }
-    else if (up[i].rank === up[i + 1].rank) { charge += up[i].rank; echoes++; }
-  }
-  return { charge, fuses, echoes };
+
+// What a tray is worth if shipped right now, with the bonus breakdown named.
+export function trayValue(cards) {
+  if (!cards.length) return { total: 0, base: 0, sameRoute: false, zipRun: false };
+  const base = cards.length;
+  const suits = cards.map((c) => c.suit);
+  const sameRoute = new Set(suits).size < suits.length;
+  const ranks = [...new Set(cards.map((c) => c.rank))].sort((a, b) => a - b);
+  const zipRun = cards.length >= 2 && ranks.length === cards.length
+    && ranks[ranks.length - 1] - ranks[0] === cards.length - 1;
+  return {
+    base, sameRoute, zipRun,
+    total: base + (sameRoute ? 2 : 0) + (zipRun ? 3 : 0),
+  };
 }
-export function wardValue(side) {
-  if (!side.ward) return 0;
-  return 3 + (side.ward.suit === 'thorn' ? 1 : 0);
-}
-export function playCard(game, side, foe, card, faceDown) {
-  const i = side.hand.indexOf(card);
-  if (i < 0 || side.heat < card.cost) return false;
-  if (faceDown && side.ward) return false;
-  if (!faceDown && side.rig.length >= 4) return false;
-  side.hand.splice(i, 1); side.heat -= card.cost; card.faceDown = !!faceDown;
-  if (faceDown) { side.ward = card; game.log = `${side.name} hides a ${card.suit.toUpperCase()} ward.`; }
-  else {
-    side.rig.push(card);
-    if (card.suit === 'tide') drawTo(game, side, side.hand.length + 1);
-    if (card.suit === 'glass' && foe.rig.length) {
-      const cut = foe.rig.splice(Math.floor(foe.rig.length / 2));
-      foe.discard.push(...cut);
-      game.log = `${side.name} plays GLASS ${card.rank} — foe charge cut!`;
-    } else game.log = `${side.name} plays ${card.suit.toUpperCase()} ${card.rank}.`;
-  }
-  const { charge, fuses } = chargeOf(side);
-  if (side === game.you) { game.stats.bestCharge = Math.max(game.stats.bestCharge, charge); game.stats.fuses = Math.max(game.stats.fuses, fuses); }
+export const canShip = (side) => side.tray.length >= 2;
+
+export function playCard(game, side, card) {
+  const i = side.rack.indexOf(card);
+  if (i < 0 || side.tray.length >= TRAY_MAX || side.stamps < costOf(card)) return false;
+  side.rack.splice(i, 1);
+  side.stamps -= costOf(card);
+  side.tray.push(card);
+  game.log = `${side.name} sorts ${cardLabel(card)} onto the tray.`;
   return true;
 }
-export function flareDamage(side) {
-  const { charge } = chargeOf(side);
-  if (charge < FLARE_AT) return 0;
-  const ember = side.rig.some((c) => !c.faceDown && c.suit === 'ember') ? 1 : 0;
-  return (charge >= SURGE_AT ? 6 : 3) + ember;
+
+// Changed your mind before shipping? Take a tray card back, stamps refunded.
+export function returnCard(game, side, card) {
+  const i = side.tray.indexOf(card);
+  if (i < 0 || side.rack.length >= RACK_SIZE) return false;
+  side.tray.splice(i, 1);
+  side.stamps = Math.min(STAMP_MAX, side.stamps + costOf(card));
+  side.rack.push(card);
+  game.log = `${side.name} takes ${cardLabel(card)} back.`;
+  return true;
 }
-export function flare(game, side, foe) {
-  const dmg = flareDamage(side);
-  if (!dmg) return 0;
-  const blocked = Math.min(wardValue(foe), dmg);
-  if (foe.ward) { foe.discard.push(foe.ward); foe.ward = null; }
-  foe.lantern = Math.max(0, foe.lantern - (dmg - blocked));
-  side.discard.push(...side.rig); side.rig = [];
-  game.lastDamage = { amount: dmg - blocked, blocked, onFoe: foe === game.foe };
-  game.log = blocked ? `FLARE ${dmg} — ward eats ${blocked}!` : `FLARE hits for ${dmg}!`;
-  if (side === game.you) game.stats.flares++;
-  checkWin(game);
-  return dmg;
+
+export function ship(game, side) {
+  if (!canShip(side) || game.phase !== 'play') return 0;
+  const value = trayValue(side.tray);
+  side.score += value.total;
+  side.shipped += 1;
+  side.bestShip = Math.max(side.bestShip, value.total);
+  game.lastShip = { who: side === game.you ? 'you' : 'rival', points: value.total, ...value };
+  const tags = [value.sameRoute ? 'SAME ROUTE +2' : '', value.zipRun ? 'ZIP RUN +3' : ''].filter(Boolean).join(' · ');
+  game.log = `${side.name} ships ${value.base} parcels for +${value.total}${tags ? ` (${tags})` : ''}!`;
+  side.tray = [];
+  side.trayAge = 0;
+  refill(game, side);
+  checkEnd(game);
+  return value.total;
 }
-export function checkWin(game) {
-  if (game.foe.lantern <= 0) { game.winner = 'you'; game.phase = 'win'; }
-  else if (game.you.lantern <= 0) { game.winner = 'foe'; game.phase = 'loss'; }
+
+export function beginTurn(game, side) {
+  side.stamps = Math.min(STAMP_MAX, side.stamps + 1);
+  if (side.tray.length) side.trayAge += 1;
+  refill(game, side);
+}
+
+// Hand over: refill the outgoing clerk, then the next clerk gains a stamp.
+export function endTurn(game) {
+  if (game.phase !== 'play') return;
+  const outgoing = game.active === 'you' ? game.you : game.rival;
+  refill(game, outgoing);
+  if (checkEnd(game)) return;
+  game.active = game.active === 'you' ? 'rival' : 'you';
+  if (game.active === 'you') game.turn += 1;
+  beginTurn(game, game.active === 'you' ? game.you : game.rival);
+}
+
+// The race ends at 12, or when the deck and both racks are empty: leftover
+// trays auto-ship (even a single parcel counts), higher total wins, tie = rival.
+export function checkEnd(game) {
+  if (game.phase !== 'play') return game.winner;
+  if (game.you.score >= TARGET || game.rival.score >= TARGET) {
+    game.winner = game.you.score >= TARGET ? 'you' : 'rival';
+  } else if (!game.deck.length && !game.you.rack.length && !game.rival.rack.length) {
+    for (const side of [game.you, game.rival]) {
+      if (side.tray.length) { side.score += trayValue(side.tray).total; side.tray = []; }
+    }
+    game.winner = game.you.score > game.rival.score ? 'you' : 'rival';
+    game.log = 'The last parcel is sorted.';
+  } else return null;
+  game.phase = game.winner === 'you' ? 'win' : 'loss';
   return game.winner;
 }
-export function startTurn(game, side) {
-  side.heat = Math.min(6, side.heat + 2);
-  drawTo(game, side, 5);
-}
-// Deterministic staged states for screenshots: real engine objects, real render.
-export function stagedGame(kind) {
-  const game = createGame(20261218);
-  const card = (suit, rank, down = false) => { const c = makeCard(suit, rank); c.faceDown = down; return c; };
-  game.you.hand = [card('ember', 6), card('glass', 4), card('tide', 2), card('thorn', 8), card('ember', 3)];
-  game.foe.hand = [card('tide', 5), card('thorn', 4), card('glass', 7), card('ember', 2)];
-  game.you.rig = [card('tide', 3), card('tide', 5), card('ember', 4)];
-  game.foe.rig = [card('glass', 4)];
-  game.foe.ward = card('thorn', 6, true);
-  game.you.heat = 4; game.foe.heat = 2; game.turn = 7; game.stance = 'GAMBIT';
-  game.stats = { flares: 3, fuses: 2, bestCharge: 13 };
-  if (kind === 'cover') {
-    game.phase = 'win'; game.winner = 'you';
-    game.you.lantern = 7; game.foe.lantern = 0;
-    game.lastDamage = { amount: 6, blocked: 0, onFoe: true };
-    game.log = 'SURGE denied — the Gambit was read.';
-  } else if (kind === 'win') {
-    game.phase = 'win'; game.winner = 'you'; game.you.lantern = 7; game.foe.lantern = 0; game.turn = 14;
-    game.log = 'The Warden lantern gutters out.';
+
+// Deterministic staged states for the four screenshots: real engine objects,
+// arranged so the cover is a tense mid-game table with no overlay at all.
+export function stagedGame(kind, seed = 20261218) {
+  const game = createGame(seed);
+  const card = (suit, rank) => ({ id: 900 + suit * 10 + rank, suit, rank });
+  game.phase = 'play';
+  game.turn = 6;
+  game.deck = game.deck.slice(0, 17);
+  game.you.score = 7; game.rival.score = 6;
+  game.you.stamps = 2; game.rival.stamps = 3;
+  // Your tray: CIRCLE 2 + CIRCLE 3 + TRIANGLE 4 = 3 + SAME ROUTE 2 + ZIP RUN 3 = +8.
+  game.you.tray = [card(0, 2), card(0, 3), card(1, 4)];
+  game.rival.tray = [card(2, 5), card(2, 6)]; // STAR 5+6: same route + zip = +7 threat
+  game.you.rack = [card(3, 1), card(1, 6), card(2, 3), card(0, 5)];
+  game.rival.rack = [card(3, 4), card(0, 6), card(1, 2), card(2, 1)];
+  game.log = 'Ship now for +8 and win — or is the rival about to ship +7?';
+  if (kind === 'win') {
+    game.you.score = 13; game.rival.score = 9; game.phase = 'win'; game.winner = 'you';
+    game.you.tray = []; game.rival.tray = [card(2, 5), card(2, 6)];
+    game.lastShip = { who: 'you', points: 8, base: 3, sameRoute: true, zipRun: true };
+    game.you.shipped = 3; game.you.bestShip = 8;
+    game.log = 'A perfect tray: same route and a zip run, +8.';
   } else if (kind === 'loss') {
-    game.phase = 'loss'; game.winner = 'foe'; game.you.lantern = 0; game.foe.lantern = 4; game.turn = 13;
-    game.log = 'Gambit read you — banked to SURGE.';
-  } else if (kind === 'play') {
-    game.phase = 'play'; game.you.lantern = 9; game.foe.lantern = 8;
-    game.log = 'FUSED 9 — FLARE is lit. Ward or strike?';
-  } else game.phase = 'title';
+    game.you.score = 9; game.rival.score = 12; game.phase = 'loss'; game.winner = 'rival';
+    game.rival.tray = []; game.you.tray = [card(0, 2), card(1, 4)];
+    game.lastShip = { who: 'rival', points: 7, base: 2, sameRoute: true, zipRun: true };
+    game.you.shipped = 3; game.you.bestShip = 5;
+    game.log = 'The rival clerk shipped first — 12 deliveries.';
+  }
   return game;
 }

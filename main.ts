@@ -1,13 +1,21 @@
-// Wick & Ward entry (best-card-game-20261218-0000): lantern card duel, design by DeepSeek via Ucok.
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// POST HASTE entry (best-card-game-20261218-0000) — a card-sorting race to 12 deliveries,
+// design pivot by DeepSeek via Ucok after round 1: bright daylight postal sorting room
+// instead of another dark-fantasy duel. Both clerks keep an OPEN rack of 4 parcels
+// (4 routes by shape+colour, ranks 1-6, 48-card deck), spend stamps (start 3, +1 a turn,
+// max 5; rank 1-3 costs 1 stamp, rank 4-6 costs 2) to fill a tray of up to 3, then SHIP
+// 2+ parcels for 1 delivery each, +2 SAME ROUTE (two share a suit), +3 ZIP RUN (ranks
+// consecutive), bonuses stacking to +8. First to 12 deliveries wins; deck exhaustion
+// auto-ships leftover trays, higher total wins, ties go to the rival clerk. The one
+// decision every turn: ship now or hold the tray for a bigger combo, while reading the
+// rival's face-up rack. Mouse + keyboard (1-4 sort, S ship, E end turn), seeded
+// ?shot=cover|title|win|loss states, WebAudio synth, no network, fully static.
+//
+// A working best-game-01 entry (Node 22, standard library only): the game is this
+// directory's game/ folder, plain static files a desktop browser loads offline
+// (game/index.html and its ES modules, no library and no network request), and this
+// program hands it in. It copies game/ and screenshots/ from beside this file to
+// /output and writes /output/dossier.json, the summary the judge reads, with the
+// vendored make.fun library.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

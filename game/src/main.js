@@ -1,69 +1,118 @@
-// Bootstrap + input: mouse clicks, keyboard 1-7/F/E/W, screenshot staging.
-import { createGame, stagedGame, playCard, flare, startTurn, chargeOf } from './engine.js';
-import { foeTurn } from './ai.js';
-import { tableHtml, titleHtml, howHtml } from './render.js';
+// Bootstrap + input: click a rack card to sort it, click a tray card to take
+// it back, SHIP / END TURN buttons, keys 1-4 / S / E. The rival clerk sorts
+// one parcel at a time so its open-rack plan stays readable.
+import { createGame, stagedGame, playCard, returnCard, ship, endTurn, beginTurn } from './engine.js';
+import { nextAction } from './ai.js';
+import { tableHtml, titleHtml } from './render.js';
 import { seedFromUrl } from './rng.js';
 import { sfx } from './audio.js';
 
 const app = document.getElementById('app');
 const status = document.getElementById('status');
 const { shot, seed } = seedFromUrl();
-let game = shot ? stagedGame(shot) : createGame(seed);
-let wardMode = false;
-let screen = shot === 'title' ? 'title' : shot ? 'table' : 'title';
+let game = shot ? stagedGame(shot, seed) : createGame(seed);
+let screen = shot === 'title' || !shot ? 'title' : 'table';
+let busy = false;
+let runId = 0;
 
 function render() {
-  app.innerHTML = screen === 'title' ? titleHtml() : screen === 'how' ? howHtml() : tableHtml(game, wardMode);
+  app.innerHTML = screen === 'title' ? titleHtml() : tableHtml(game, busy);
   status.textContent = game.log;
 }
+
 function start() {
+  runId++;
   game = createGame(seed + Math.floor(Math.random() * 100000));
-  game.phase = 'play'; screen = 'table'; wardMode = false;
-  game.log = 'Your move — build charge to 6, or hide a ward.';
+  game.phase = 'play';
+  game.active = 'you';
+  beginTurn(game, game.you); // opening stamp: 3 + 1
+  game.log = 'Your move — sort parcels onto your tray, ship 2+ for deliveries.';
+  screen = 'table';
+  busy = false;
   render();
 }
-function endTurn() {
-  if (game.phase !== 'play') return;
-  foeTurn(game);
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function rivalTurn(myRun) {
+  busy = true;
+  render();
+  await wait(650);
+  let guard = 0;
+  while (myRun === runId && game.phase === 'play' && game.active === 'rival' && guard++ < 24) {
+    const action = nextAction(game, game.rival);
+    if (action.type === 'play') {
+      playCard(game, game.rival, action.card);
+      sfx.play();
+    } else if (action.type === 'ship') {
+      ship(game, game.rival);
+      sfx.rivalShip();
+    } else break;
+    render();
+    await wait(620);
+  }
+  if (myRun !== runId) return;
   if (game.phase === 'play') {
-    game.turn++; startTurn(game, game.you);
-    game.log = `Turn ${game.turn}. Warden will ${game.stance}.`;
+    endTurn(game); // back to you, +1 stamp
+    game.log = `Round ${game.turn}. Your move — the rival tray ships for ${game.rival.tray.length ? 'more soon' : 'nothing yet'}.`;
   } else if (game.phase === 'loss') sfx.loss();
+  busy = false;
   render();
 }
-function playIndex(i) {
-  if (game.phase !== 'play' || screen !== 'table') return;
-  const card = game.you.hand[i];
+
+function endYourTurn() {
+  if (game.phase !== 'play' || game.active !== 'you' || busy) return;
+  endTurn(game); // rival gains a stamp
+  if (game.phase !== 'play') { render(); return; }
+  game.log = 'Rival clerk is sorting…';
+  rivalTurn(runId);
+}
+
+function sortIndex(i) {
+  if (screen !== 'table' || game.phase !== 'play' || game.active !== 'you' || busy) return;
+  const card = game.you.rack[i];
   if (!card) return;
-  const before = chargeOf(game.you).fuses;
-  if (playCard(game, game.you, game.foe, card, wardMode)) {
-    if (wardMode) { sfx.ward(); wardMode = false; }
-    else if (chargeOf(game.you).fuses > before) sfx.fuse();
-    else sfx.play();
-  } else game.log = wardMode ? 'Ward slot full or not enough heat.' : 'Not enough heat — end turn to bank more.';
+  if (playCard(game, game.you, card)) sfx.play();
+  else { game.log = game.you.tray.length >= 3 ? 'Tray is full — ship it or take a parcel back.' : 'Not enough stamps for that parcel.'; sfx.denied(); }
   render();
 }
+
+function takeBack(i) {
+  if (screen !== 'table' || game.phase !== 'play' || game.active !== 'you' || busy) return;
+  const card = game.you.tray[i];
+  if (card && returnCard(game, game.you, card)) sfx.back();
+  render();
+}
+
+function shipTray() {
+  if (screen !== 'table' || game.phase !== 'play' || game.active !== 'you' || busy) return;
+  if (ship(game, game.you)) {
+    sfx.ship();
+    if (game.phase === 'win') sfx.win();
+  }
+  render();
+}
+
 app.addEventListener('click', (e) => {
-  const cardEl = e.target.closest('[data-hand]');
-  if (cardEl) { playIndex(Number(cardEl.dataset.hand)); return; }
+  const rackEl = e.target.closest('[data-rack]');
+  if (rackEl) { sortIndex(Number(rackEl.dataset.rack)); return; }
+  const trayEl = e.target.closest('[data-tray]');
+  if (trayEl) { takeBack(Number(trayEl.dataset.tray)); return; }
   const btn = e.target.closest('[data-action]');
   if (!btn || btn.disabled) return;
-  const action = btn.dataset.action;
-  if (action === 'start' || action === 'restart') start();
-  else if (action === 'how') { screen = 'how'; render(); }
-  else if (action === 'title') { screen = 'title'; render(); }
-  else if (action === 'ward') { wardMode = !wardMode; render(); }
-  else if (action === 'end') endTurn();
-  else if (action === 'flare') {
-    if (flare(game, game.you, game.foe)) { sfx.flare(); if (game.phase === 'win') sfx.win(); }
-    render();
+  if (btn.dataset.action === 'start' || btn.dataset.action === 'restart') start();
+  else if (btn.dataset.action === 'ship') shipTray();
+  else if (btn.dataset.action === 'end') endYourTurn();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (screen === 'title') { if (e.key === 'Enter') start(); return; }
+  if (/^[1-4]$/.test(e.key)) sortIndex(Number(e.key) - 1);
+  else if (e.key === 's' || e.key === 'S') shipTray();
+  else if (e.key === 'e' || e.key === 'E' || e.key === 'Enter') {
+    if (game.phase === 'win' || game.phase === 'loss') start();
+    else endYourTurn();
   }
 });
-window.addEventListener('keydown', (e) => {
-  if (screen !== 'table') { if (e.key === 'Enter') start(); return; }
-  if (/^[1-7]$/.test(e.key)) playIndex(Number(e.key) - 1);
-  else if (e.key === 'f' || e.key === 'F') app.querySelector('[data-action="flare"]')?.click();
-  else if (e.key === 'e' || e.key === 'E' || e.key === 'Enter') endTurn();
-  else if (e.key === 'w' || e.key === 'W') { wardMode = !wardMode; render(); }
-});
+
 render();

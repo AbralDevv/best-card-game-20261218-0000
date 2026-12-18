@@ -1,19 +1,21 @@
-// The four suits: colour AND shape AND a verb each, never text alone.
+// POST HASTE cards: four postal routes, each a shape AND a colour, ranks 1-6,
+// two copies of every card = a 48-card deck. No hidden information anywhere:
+// both racks sit face-up on the sorting table.
 export const SUITS = [
-  { id: 'ember', name: 'EMBER', shape: '▲', color: '#ff6b3d', verb: '+1 flare dmg' },
-  { id: 'tide', name: 'TIDE', shape: '●', color: '#38d6e0', verb: 'draw 1' },
-  { id: 'thorn', name: 'THORN', shape: '✦', color: '#9be86b', verb: '+1 ward' },
-  { id: 'glass', name: 'GLASS', shape: '◆', color: '#c48bff', verb: 'cuts foe charge' },
+  { id: 'circle', name: 'CIRCLE', shape: '●', color: '#FF6B5E', soft: '#FFE7E2' },
+  { id: 'triangle', name: 'TRIANGLE', shape: '▲', color: '#0E8F84', soft: '#D9F2EE' },
+  { id: 'star', name: 'STAR', shape: '★', color: '#E79A12', soft: '#FCECCB' },
+  { id: 'diamond', name: 'DIAMOND', shape: '◆', color: '#2E6FDB', soft: '#E0EBFC' },
 ];
-export const suitOf = (card) => SUITS.find((s) => s.id === card.suit);
-export const costOf = (rank) => (rank <= 3 ? 1 : rank <= 6 ? 2 : 3);
-let uid = 0;
-export function makeCard(suit, rank) {
-  return { uid: ++uid, suit, rank, cost: costOf(rank), faceDown: false };
-}
-export function makeDeck() {
+export const suitOf = (card) => SUITS[card.suit];
+// Stamps are the only currency: light parcels (rank 1-3) cost 1, heavy ones 2.
+export const costOf = (card) => (card.rank <= 3 ? 1 : 2);
+export function buildDeck() {
   const deck = [];
-  for (const suit of SUITS) for (let rank = 1; rank <= 10; rank++) deck.push(makeCard(suit.id, rank));
+  let id = 0;
+  for (let copy = 0; copy < 2; copy++)
+    for (let suit = 0; suit < 4; suit++)
+      for (let rank = 1; rank <= 6; rank++) deck.push({ id: id++, suit, rank });
   return deck;
 }
 export const cardLabel = (card) => `${suitOf(card).name} ${card.rank}`;
